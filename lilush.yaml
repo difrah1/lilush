@@ -3,12 +3,13 @@ esphome:
   friendly_name: Lilush
   project:
     name: difrah1.lilush
-    version: "1.2.2"
+    version: "1.3.0"
   includes:
     - lilush.h
     - words.h
     - extras.h
     - screen.h
+    - <nvs.h>
   on_boot:
     - priority: 950
       then:
@@ -23,6 +24,14 @@ esphome:
             delay(100);
     - priority: -200
       then:
+        - lambda: |-
+            // Without a key there is nothing to connect to, so the VPN stays off
+            nvs_handle_t nvs; size_t len = 0; bool key = false;
+            if (nvs_open("tailscale", NVS_READONLY, &nvs) == ESP_OK) {
+              key = nvs_get_str(nvs, "auth_key", nullptr, &len) == ESP_OK && len > 1;
+              nvs_close(nvs);
+            }
+            if (!key) id(vpn).set_tailscale_enabled(false);
         - delay: 1s
         - lambda: |-
             id(codec).set_volume(id(volume).state / 100.0f);
@@ -33,8 +42,27 @@ esp32:
   cpu_frequency: 160MHz
   framework:
     type: esp-idf
+    sdkconfig_options:
+      CONFIG_LWIP_TCPIP_TASK_STACK_SIZE: "6144"
+      CONFIG_LWIP_TCPIP_CORE_LOCKING: n
     advanced:
       compiler_optimization: PERF
+external_components:
+  - source:
+      type: git
+      url: https://github.com/Csontikka/esphome-tailscale.git
+      ref: 8ce593fae4b4c55d8df4e96e27f88677c5065bf9
+    components: [tailscale]
+tailscale:
+  id: vpn
+  auth_key: "set-in-home-assistant"
+  hostname: "keren"
+  disable_telemetry: true
+  netmap_buffer_kb: 256
+time:
+  - platform: sntp
+mdns:
+  disabled: true
 psram:
   mode: octal
   speed: 80MHz
@@ -55,7 +83,17 @@ update:
     source: https://github.com/difrah1/lilush/releases/latest/download/manifest.json
 debug:
   update_interval: 60s
+text:
+  - platform: tailscale
+    auth_key:
+      name: "מפתח Tailscale"
+      mode: password
 text_sensor:
+  - platform: tailscale
+    ip_address:
+      name: "כתובת מרחוק"
+    setup_status:
+      name: "מצב חיבור מרחוק"
   - platform: debug
     reset_reason:
       name: "סיבת הפעלה אחרונה"
@@ -311,9 +349,15 @@ binary_sensor:
       max_length: 700ms
       then:
         - switch.toggle: flip
+  - platform: tailscale
+    connected:
+      name: "חיבור מרחוק"
   - platform: status
     name: "מחוברת"
 switch:
+  - platform: tailscale
+    vpn_enabled:
+      name: "הפעלת חיבור מרחוק"
   - platform: template
     id: flip
     name: "היפוך מסך"
@@ -367,6 +411,9 @@ sensor:
       if (v <= V[0]) return 0.0f;
       for (int i = 1; i < 6; i++) if (v < V[i]) return P[i - 1] + (P[i] - P[i - 1]) * (v - V[i - 1]) / (V[i] - V[i - 1]);
       return 100.0f;
+  - platform: debug
+    free:
+      name: "זיכרון פנוי"
   - platform: wifi_signal
     name: "קליטת Wi-Fi"
     update_interval: 60s
