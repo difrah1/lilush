@@ -3,7 +3,7 @@ esphome:
   friendly_name: Lilush
   project:
     name: difrah1.lilush
-    version: "1.2.1"
+    version: "1.2.2"
   includes:
     - lilush.h
     - words.h
@@ -19,7 +19,7 @@ esphome:
               if (!pm.read_byte(reg, &v)) { ESP_LOGE("lilush", "M5PM1 0x%02X", reg); return; }
               pm.write_byte(reg, (v & ~clear) | bits);
             };
-            set(0x16, 0xF0, 0); set(0x13, 0x0C, 0); set(0x11, 0, 0x0C); set(0x10, 0, 0x0C);
+            set(0x16, 0xF0, 0); set(0x13, 0x0C, 0); set(0x11, 0x08, 0x04); set(0x10, 0, 0x0C);
             delay(100);
     - priority: -200
       then:
@@ -30,6 +30,7 @@ esphome:
 esp32:
   variant: esp32s3
   flash_size: 8MB
+  cpu_frequency: 160MHz
   framework:
     type: esp-idf
     advanced:
@@ -60,6 +61,7 @@ text_sensor:
       name: "סיבת הפעלה אחרונה"
 wifi:
   power_save_mode: none
+  output_power: 12dB
   ap:
     ssid: "Lilush"
 captive_portal:
@@ -89,6 +91,7 @@ output:
     id: backlight_pin
     pin: GPIO38
     frequency: 1220Hz
+    max_power: 75%
 light:
   - platform: monochromatic
     id: backlight
@@ -115,6 +118,9 @@ interval:
           const uint32_t now = millis();
           int m = id(mood);
           if (m == lilush::IDLE && now - id(idle_since) > 120000) m = lilush::SLEEP;
+          static uint32_t last = 0;
+          if (now - last < (m == lilush::SLEEP ? 400u : m == lilush::IDLE ? 110u : 60u)) return;
+          last = now;
           lilush::screen.swap(id(lcd), m, now, id(battery).state, id(flip).state);
           id(lcd).update();
 audio_dac:
@@ -150,6 +156,20 @@ speaker:
     buffer_duration: 500ms
     timeout: 500ms
 script:
+  # The amplifier is on only while she talks: it draws current and pops, which the small battery cannot carry
+  - id: amplifier
+    parameters:
+      active: bool
+    then:
+      - lambda: |-
+          i2c::I2CDevice pm; pm.set_i2c_bus(id(i2c_main)); pm.set_i2c_address(0x6E);
+          uint8_t source = 0, out = 0;
+          if (active) {
+            float v = id(volume).state;
+            if (pm.read_byte(0x04, &source) && (source & 7) == 2) v = std::min(v, 60.0f);
+            id(codec).set_volume(v / 100.0f);
+          }
+          if (pm.read_byte(0x11, &out)) pm.write_byte(0x11, active ? (out | 0x08) : (out & ~0x08));
   - id: arm_mic
     mode: restart
     then:
@@ -181,6 +201,9 @@ script:
               - not: voice_assistant.is_running
               - speaker.is_stopped: spk
           timeout: 40s
+      - script.execute:
+          id: amplifier
+          active: false
       - lambda: |-
           id(mood) = lilush::IDLE;
           id(idle_since) = millis();
@@ -230,6 +253,9 @@ voice_assistant:
   on_stt_end:
     - lambda: id(mood) = lilush::THINK;
   on_tts_stream_start:
+    - script.execute:
+        id: amplifier
+        active: true
     - lambda: id(mood) = lilush::SPEAK;
   on_end:
     - script.execute: rest
