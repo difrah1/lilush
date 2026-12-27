@@ -1,0 +1,26 @@
+name: Build Lilush
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - run: pip install esphome==2026.12.2
+      - run: esphome compile lilush.yaml
+      - run: |
+          BIN=$(find .esphome -name firmware.factory.bin | head -1)
+          test -n "$BIN"
+          cp "$BIN" lilush.bin
+          ls -l lilush.bin
+      - run: gh release create "v${{ github.run_number }}" lilush.bin --title "Lilush ${{ github.run_number }}" --notes "lilush.bin" --target "$GITHUB_SHA"
+        env:
+          GH_TOKEN: ${{ github.token }}
