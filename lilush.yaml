@@ -3,7 +3,7 @@ esphome:
   friendly_name: Lilush
   project:
     name: difrah1.lilush
-    version: "1.3.2"
+    version: "1.4.0"
   includes:
     - lilush.h
     - words.h
@@ -157,7 +157,10 @@ interval:
           // Half a minute without a talk: eyes shut and dim screen. A minute: screen off.
           const uint32_t quiet = m == lilush::IDLE ? now - id(idle_since) : 0;
           const int stage = quiet < 30000 ? 0 : quiet < 60000 ? 1 : 2;
-          static int shown = 0;
+          // Random eyes: start as a cat, and every time she wakes up pick a different pair
+          static int shown = 0, look = 2;
+          const int chosen = int(id(eyes).active_index().value_or(0));
+          if (shown > 0 && stage == 0) look = (look + 1 + random_uint32() % (lilush::LOOK_COUNT - 1)) % lilush::LOOK_COUNT;
           if (stage != shown) {
             shown = stage;
             float full = 0;
@@ -169,7 +172,8 @@ interval:
           static uint32_t last = 0;
           if (now - last < (m == lilush::SLEEP ? 400u : m == lilush::IDLE ? 110u : 60u)) return;
           last = now;
-          lilush::screen.swap(id(lcd), m, now, id(battery).state, id(flip).state);
+          lilush::screen.swap(id(lcd), m, now, id(battery).state, id(flip).state,
+                               chosen == 0 ? look : chosen - 1);
           id(lcd).update();
 audio_dac:
   - platform: es8311
@@ -390,6 +394,13 @@ number:
     on_value:
       - lambda: id(codec).set_volume(x / 100.0f);
 select:
+  - platform: template
+    id: eyes
+    name: "עיניים"
+    options: ["אקראי", "ורודות", "כחולות", "חתולה", "לבבות", "רובוט"]
+    initial_option: "אקראי"
+    optimistic: true
+    restore_value: true
   - platform: template
     id: shake
     name: "ניעור להתעוררות"

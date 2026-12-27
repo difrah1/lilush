@@ -24,11 +24,11 @@ class Screen {
   // Called from the main loop. True when a finished picture is waiting.
   bool ready() const { return this->task_ != nullptr && this->ready_.load(std::memory_order_acquire); }
   // Copies the finished picture to the panel buffer and asks for the next one.
-  void swap(esphome::st7789v::ST7789V *lcd, int mood, uint32_t ms, float battery, bool flip) {
+  void swap(esphome::st7789v::ST7789V *lcd, int mood, uint32_t ms, float battery, bool flip, int look) {
     uint8_t *to = PanelBuffer::of(lcd);
     if (to == nullptr) return;
     memcpy(to, this->frame_, PW * PH * 2);
-    this->mood_ = mood; this->ms_ = ms; this->battery_ = battery; this->flip_ = flip;
+    this->mood_ = mood; this->ms_ = ms; this->battery_ = battery; this->flip_ = flip; this->look_ = look;
     this->ready_.store(false, std::memory_order_release);
     xTaskNotifyGive(this->task_);
   }
@@ -53,6 +53,7 @@ class Screen {
   }
   void render() {
     this->box(0, 0, PH, PW, 24, 12, 34);
+    face.set_look(this->look_);
     face.step(this->mood_, this->ms_);
     face.draw([this](int x, int y, uint8_t r, uint8_t g, uint8_t b) { this->put(x, y, r, g, b); }, this->mood_, this->ms_);
     extras.draw([this](int x, int y, uint8_t r, uint8_t g, uint8_t b) { this->put(x, y, r, g, b); }, this->mood_, this->ms_, this->battery_);
@@ -60,7 +61,7 @@ class Screen {
   TaskHandle_t task_{nullptr};
   uint8_t *frame_{nullptr};
   std::atomic<bool> ready_{false};
-  int mood_{OFFLINE};
+  int mood_{OFFLINE}, look_{0};
   uint32_t ms_{0};
   float battery_{NAN};
   bool flip_{false};
