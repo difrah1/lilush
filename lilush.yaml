@@ -1,0 +1,301 @@
+esphome:
+  name: lilush
+  friendly_name: Lilush
+  project:
+    name: difrah1.lilush
+    version: "1.0.0"
+  includes:
+    - lilush.h
+  on_boot:
+    - priority: 950
+      then:
+        - lambda: |-
+            auto set = [](uint8_t reg, uint8_t clear, uint8_t bits) {
+              i2c::I2CDevice pm; pm.set_i2c_bus(id(i2c_main)); pm.set_i2c_address(0x6E);
+              uint8_t v = 0;
+              if (!pm.read_byte(reg, &v)) { ESP_LOGE("lilush", "M5PM1 0x%02X", reg); return; }
+              pm.write_byte(reg, (v & ~clear) | bits);
+            };
+            set(0x16, 0xF0, 0); set(0x13, 0x0C, 0); set(0x11, 0, 0x0C); set(0x10, 0, 0x0C);
+            delay(100);
+    - priority: -200
+      then:
+        - delay: 1s
+        - lambda: |-
+            id(codec).set_volume(id(volume).state / 100.0f);
+            id(lcd).set_rotation(id(flip).state ? display::DISPLAY_ROTATION_270_DEGREES : display::DISPLAY_ROTATION_90_DEGREES);
+esp32:
+  variant: esp32s3
+  flash_size: 8MB
+  framework:
+    type: esp-idf
+    advanced:
+      compiler_optimization: PERF
+psram:
+  mode: octal
+  speed: 80MHz
+logger:
+  level: INFO
+api:
+  encryption:
+ota:
+  - platform: esphome
+wifi:
+  power_save_mode: none
+  ap:
+    ssid: "Lilush"
+captive_portal:
+improv_serial:
+i2c:
+  id: i2c_main
+  sda: GPIO47
+  scl: GPIO48
+  frequency: 100kHz
+spi:
+  clk_pin: GPIO40
+  mosi_pin: GPIO39
+i2s_audio:
+  - id: audio_i2s
+    i2s_mclk_pin: GPIO18
+    i2s_bclk_pin: GPIO17
+    i2s_lrclk_pin: GPIO15
+globals:
+  - id: mood
+    type: int
+    initial_value: "5"
+  - id: idle_since
+    type: uint32_t
+    initial_value: "0"
+output:
+  - platform: ledc
+    id: backlight_pin
+    pin: GPIO38
+    frequency: 1220Hz
+light:
+  - platform: monochromatic
+    id: backlight
+    name: "מסך"
+    output: backlight_pin
+    restore_mode: ALWAYS_ON
+    default_transition_length: 400ms
+display:
+  - platform: st7789v
+    id: lcd
+    model: "TTGO TDisplay 135x240"
+    cs_pin: GPIO41
+    dc_pin: GPIO45
+    reset_pin: GPIO21
+    data_rate: 40MHz
+    rotation: 90
+    update_interval: 100ms
+    lambda: |-
+      const uint32_t now = millis();
+      int m = id(mood);
+      if (m == lilush::IDLE && now - id(idle_since) > 120000) m = lilush::SLEEP;
+      it.fill(Color(24, 12, 34));
+      lilush::face.step(m, now);
+      lilush::face.draw([&](int x, int y, uint8_t r, uint8_t g, uint8_t b) { it.draw_pixel_at(x, y, Color(r, g, b)); }, m, now);
+      const float bat = id(battery).state;
+      if (!std::isnan(bat) && bat < 20) {
+        it.filled_rectangle(105, 128, 30, 3, Color(70, 40, 80));
+        it.filled_rectangle(105, 128, std::max(2, int(bat * 0.3f)), 3, Color(255, 96, 110));
+      }
+audio_dac:
+  - platform: es8311
+    id: codec
+    i2c_id: i2c_main
+    address: 0x18
+    bits_per_sample: 16bit
+    sample_rate: 16000
+    use_mclk: true
+    use_microphone: false
+    mic_gain: 36DB
+microphone:
+  - platform: i2s_audio
+    id: mic
+    i2s_audio_id: audio_i2s
+    i2s_din_pin: GPIO16
+    adc_type: external
+    pdm: false
+    sample_rate: 16000
+    bits_per_sample: 16bit
+    channel: left
+speaker:
+  - platform: i2s_audio
+    id: spk
+    i2s_audio_id: audio_i2s
+    i2s_dout_pin: GPIO14
+    dac_type: external
+    audio_dac: codec
+    sample_rate: 16000
+    bits_per_sample: 16bit
+    channel: mono
+    buffer_duration: 500ms
+    timeout: 500ms
+script:
+  - id: arm_mic
+    mode: restart
+    then:
+      - repeat:
+          count: 3
+          then:
+            - delay: 40ms
+            - lambda: |-
+                id(codec).write_byte(0x14, 0x1A);
+                id(codec).write_byte(0x0E, 0x02);
+                id(codec).write_byte(0x0D, 0x01);
+                auto g = id(mic_gain).active_index();
+                id(codec).write_byte(0x16, uint8_t(4 + (g.has_value() ? *g : 2)));
+  - id: rest
+    mode: restart
+    then:
+      - wait_until:
+          condition:
+            and:
+              - not: voice_assistant.is_running
+              - speaker.is_stopped: spk
+          timeout: 40s
+      - lambda: |-
+          id(mood) = lilush::IDLE;
+          id(idle_since) = millis();
+      - if:
+          condition:
+            and:
+              - api.connected
+              - not: voice_assistant.is_running
+          then:
+            - micro_wake_word.start:
+            - script.execute: arm_mic
+micro_wake_word:
+  id: mww
+  microphone:
+    microphone: mic
+    channels: 0
+    gain_factor: 2
+  models:
+    - model: hey_jarvis
+  vad:
+  on_wake_word_detected:
+    - lambda: id(mood) = lilush::LISTEN;
+    - voice_assistant.start:
+        wake_word: !lambda return wake_word;
+        silence_detection: true
+voice_assistant:
+  id: va
+  microphone:
+    microphone: mic
+    channels: 0
+    gain_factor: 2
+  speaker: spk
+  micro_wake_word: mww
+  noise_suppression_level: 2
+  auto_gain: 20dBFS
+  on_client_connected:
+    - script.execute: rest
+  on_client_disconnected:
+    - micro_wake_word.stop:
+    - lambda: id(mood) = lilush::OFFLINE;
+  on_listening:
+    - script.stop: rest
+    - lambda: id(mood) = lilush::LISTEN;
+    - script.execute: arm_mic
+  on_stt_vad_end:
+    - lambda: id(mood) = lilush::THINK;
+  on_stt_end:
+    - lambda: id(mood) = lilush::THINK;
+  on_tts_stream_start:
+    - lambda: id(mood) = lilush::SPEAK;
+  on_end:
+    - script.execute: rest
+  on_error:
+    - lambda: id(mood) = lilush::OOPS;
+    - delay: 2500ms
+    - script.execute: rest
+binary_sensor:
+  - platform: gpio
+    name: "כפתור קדמי"
+    pin: {number: GPIO11, inverted: true, mode: {input: true, pullup: true}}
+    filters:
+      - delayed_on: 25ms
+    on_press:
+      - if:
+          condition: voice_assistant.is_running
+          then:
+            - voice_assistant.stop:
+          else:
+            - script.stop: rest
+            - micro_wake_word.stop:
+            - lambda: |-
+                if (id(mood) != lilush::OFFLINE) id(mood) = lilush::LISTEN;
+            - voice_assistant.start:
+                silence_detection: true
+  - platform: gpio
+    name: "כפתור צד"
+    pin: {number: GPIO12, inverted: true, mode: {input: true, pullup: true}}
+    filters:
+      - delayed_on: 25ms
+    on_click:
+      min_length: 30ms
+      max_length: 700ms
+      then:
+        - switch.toggle: flip
+  - platform: status
+    name: "מחוברת"
+switch:
+  - platform: template
+    id: flip
+    name: "היפוך מסך"
+    optimistic: true
+    restore_mode: RESTORE_DEFAULT_OFF
+    entity_category: config
+    on_turn_on:
+      - lambda: id(lcd).set_rotation(display::DISPLAY_ROTATION_270_DEGREES);
+    on_turn_off:
+      - lambda: id(lcd).set_rotation(display::DISPLAY_ROTATION_90_DEGREES);
+number:
+  - platform: template
+    id: volume
+    name: "עוצמת קול"
+    min_value: 0
+    max_value: 100
+    step: 5
+    initial_value: 75
+    unit_of_measurement: "%"
+    optimistic: true
+    restore_value: true
+    entity_category: config
+    on_value:
+      - lambda: id(codec).set_volume(x / 100.0f);
+select:
+  - platform: template
+    id: mic_gain
+    name: "רגישות מיקרופון"
+    options: ["נמוכה", "בינונית", "רגילה", "גבוהה"]
+    initial_option: "רגילה"
+    optimistic: true
+    restore_value: true
+    entity_category: config
+    on_value:
+      - script.execute: arm_mic
+sensor:
+  - platform: template
+    id: battery
+    name: "סוללה"
+    unit_of_measurement: "%"
+    device_class: battery
+    state_class: measurement
+    accuracy_decimals: 0
+    update_interval: 15s
+    lambda: |-
+      i2c::I2CDevice pm; pm.set_i2c_bus(id(i2c_main)); pm.set_i2c_address(0x6E);
+      uint8_t lo = 0, hi = 0;
+      if (!pm.read_byte(0x22, &lo) || !pm.read_byte(0x23, &hi)) return NAN;
+      const float v = (((hi & 0x0F) << 8) | lo) / 1000.0f;
+      if (v < 2.5f || v > 5.0f) return NAN;
+      static const float V[] = {3.30f, 3.60f, 3.70f, 3.80f, 3.95f, 4.15f}, P[] = {0, 12, 30, 55, 80, 100};
+      if (v <= V[0]) return 0.0f;
+      for (int i = 1; i < 6; i++) if (v < V[i]) return P[i - 1] + (P[i] - P[i - 1]) * (v - V[i - 1]) / (V[i] - V[i - 1]);
+      return 100.0f;
+  - platform: wifi_signal
+    name: "קליטת Wi-Fi"
+    update_interval: 60s
