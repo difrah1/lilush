@@ -34,7 +34,7 @@ class Face {
         g.open[0] = 0.92f; g.open[1] = 0.72f; g.y = -0.62f; g.x[0] = g.x[1] = 0.62f * sinf(t * 1.7f); g.pupil = 0.88f; g.tilt = 0.25f;
         break;
       case SPEAK:
-        g.open[0] = g.open[1] = 0.93f; g.smile = 0.42f + 0.16f * sinf(t * 9); g.tilt = 0.15f; g.bob = 2.6f * sinf(t * 7);
+        g.open[0] = g.open[1] = 0.93f; g.smile = 0.42f + 0.16f * sinf(t * 9); g.tilt = 0.15f; g.bob = -7 + 2.2f * sinf(t * 7);
         g.x[0] = g.x[1] = 0.18f * sinf(t * 1.9f); g.pupil = 1.05f;
         break;
       case OOPS:
@@ -67,10 +67,18 @@ class Face {
       float lids[120], lb[3];
       for (int i = 0; i < 120; i++) { float u = (x0 + i + 0.5f - cx) * side / A; lids[i] = lid(e, u < -1 ? -1 : u > 1 ? 1 : u, cy); }
       for (int i = 0; i < 3; i++) lb[i] = lid(e, LU[i], cy);
+      const float lash_low = std::max(lb[0], std::max(lb[1], lb[2])) + 14.0f;
+      const bool plain = p.open[e] > 0.36f;
       for (int y = std::max(0, int(cy - B - 17)); y < std::min(135, int(cy + B + 3)); y++)
         for (int x = x0; x < x0 + 120; x++) {
           const float qx = (x + 0.5f - cx) / A, qy = (y + 0.5f - cy) / B, q = qx * qx + qy * qy;
-          if (q > 1.03f && (qx * side < 0.2f || q > 2.2f)) continue;
+          if (q > 1.03f && (qx * side < 0.2f || q > 2.2f || y > lash_low)) continue;
+          // Plain eye white: nothing to blend, so skip the full shading
+          if (q < 0.36f && plain && y + 0.5f - lids[x - x0] > 10.0f) {
+            const float ix = x + 0.5f - cx - p.x[e] * 17.0f, iy = y + 0.5f - cy - p.y * 19.0f - 2;
+            const float uc = qx, cheek = cy + B - p.smile * B * 1.25f * (1 - 0.42f * uc * uc);
+            if (ix * ix + iy * iy > 652.0f && cheek - y > 1.0f) { f(x, y, 255, 252, 250); continue; }
+          }
           Rgb c;
           if (!pixel(e, x + 0.5f, y + 0.5f, mood, ms, cx, cy, side, q, lids[x - x0], lb, c)) continue;
           f(x, y, (uint8_t) c.r, (uint8_t) c.g, (uint8_t) c.b);

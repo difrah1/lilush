@@ -2,7 +2,7 @@
 #pragma once
 #include <atomic>
 #include <cstring>
-#include "lilush.h"
+#include "extras.h"
 #include "esp_heap_caps.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
@@ -55,10 +55,7 @@ class Screen {
     this->box(0, 0, PH, PW, 24, 12, 34);
     face.step(this->mood_, this->ms_);
     face.draw([this](int x, int y, uint8_t r, uint8_t g, uint8_t b) { this->put(x, y, r, g, b); }, this->mood_, this->ms_);
-    if (!std::isnan(this->battery_) && this->battery_ < 20) {
-      this->box(105, 128, 30, 3, 70, 40, 80);
-      this->box(105, 128, std::min(30, std::max(2, int(this->battery_ * 0.3f))), 3, 255, 96, 110);
-    }
+    extras.draw([this](int x, int y, uint8_t r, uint8_t g, uint8_t b) { this->put(x, y, r, g, b); }, this->mood_, this->ms_, this->battery_);
   }
   TaskHandle_t task_{nullptr};
   uint8_t *frame_{nullptr};

@@ -3,9 +3,11 @@ esphome:
   friendly_name: Lilush
   project:
     name: difrah1.lilush
-    version: "1.1.0"
+    version: "1.2.0"
   includes:
     - lilush.h
+    - words.h
+    - extras.h
     - screen.h
   on_boot:
     - priority: 950
@@ -161,6 +163,15 @@ script:
                 id(codec).write_byte(0x0D, 0x01);
                 auto g = id(mic_gain).active_index();
                 id(codec).write_byte(0x16, uint8_t(4 + (g.has_value() ? *g : 2)));
+  - id: listen
+    mode: restart
+    then:
+      - script.stop: rest
+      - micro_wake_word.stop:
+      - lambda: |-
+          if (id(mood) != lilush::OFFLINE) id(mood) = lilush::LISTEN;
+      - voice_assistant.start:
+          silence_detection: true
   - id: rest
     mode: restart
     then:
@@ -226,6 +237,31 @@ voice_assistant:
     - lambda: id(mood) = lilush::OOPS;
     - delay: 2500ms
     - script.execute: rest
+motion:
+  - platform: bmi270
+    id: imu
+    i2c_id: i2c_main
+    address: 0x68
+    update_interval: 50ms
+event:
+  - platform: motion
+    id: jolt
+    motion_id: imu
+    internal: true
+    threshold: 1.1
+    cooldown: 90ms
+    on_event:
+      then:
+        # Three strong jolts within a second are a shake; a bump or picking her up is not
+        - lambda: |-
+            static uint32_t first = 0, last_shake = 0;
+            static int jolts = 0;
+            const uint32_t now = millis();
+            if (now - first > 1000) { first = now; jolts = 0; }
+            if (++jolts < 3 || now - last_shake < 3000) return;
+            jolts = 0;
+            last_shake = now;
+            if (id(mood) == lilush::IDLE && !id(va).is_running()) id(listen).execute();
 binary_sensor:
   - platform: gpio
     name: "כפתור קדמי"
@@ -238,12 +274,7 @@ binary_sensor:
           then:
             - voice_assistant.stop:
           else:
-            - script.stop: rest
-            - micro_wake_word.stop:
-            - lambda: |-
-                if (id(mood) != lilush::OFFLINE) id(mood) = lilush::LISTEN;
-            - voice_assistant.start:
-                silence_detection: true
+            - script.execute: listen
   - platform: gpio
     name: "כפתור צד"
     pin: {number: GPIO12, inverted: true, mode: {input: true, pullup: true}}
