@@ -163,7 +163,7 @@ script:
                 id(codec).write_byte(0x0D, 0x01);
                 auto g = id(mic_gain).active_index();
                 id(codec).write_byte(0x16, uint8_t(4 + (g.has_value() ? *g : 2)));
-  - id: listen
+  - id: start_listening
     mode: restart
     then:
       - script.stop: rest
@@ -261,7 +261,7 @@ event:
             if (++jolts < 3 || now - last_shake < 3000) return;
             jolts = 0;
             last_shake = now;
-            if (id(mood) == lilush::IDLE && !id(va).is_running()) id(listen).execute();
+            if (id(mood) == lilush::IDLE && !id(va).is_running()) id(start_listening).execute();
 binary_sensor:
   - platform: gpio
     name: "כפתור קדמי"
@@ -274,7 +274,7 @@ binary_sensor:
           then:
             - voice_assistant.stop:
           else:
-            - script.execute: listen
+            - script.execute: start_listening
   - platform: gpio
     name: "כפתור צד"
     pin: {number: GPIO12, inverted: true, mode: {input: true, pullup: true}}
