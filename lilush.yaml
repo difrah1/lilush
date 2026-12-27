@@ -3,7 +3,7 @@ esphome:
   friendly_name: Lilush
   project:
     name: difrah1.lilush
-    version: "1.2.0"
+    version: "1.2.1"
   includes:
     - lilush.h
     - words.h
@@ -332,7 +332,10 @@ sensor:
       i2c::I2CDevice pm; pm.set_i2c_bus(id(i2c_main)); pm.set_i2c_address(0x6E);
       uint8_t lo = 0, hi = 0;
       if (!pm.read_byte(0x22, &lo) || !pm.read_byte(0x23, &hi)) return NAN;
-      const float v = (((hi & 0x0F) << 8) | lo) / 1000.0f;
+      // 12 bits hold up to 4095 mV, so a full battery (4.1-4.2 V) wraps around to almost zero
+      int mv = ((hi & 0x0F) << 8) | lo;
+      if (mv < 1000) mv += 4096;
+      const float v = mv / 1000.0f;
       if (v < 2.5f || v > 5.0f) return NAN;
       static const float V[] = {3.30f, 3.60f, 3.70f, 3.80f, 3.95f, 4.15f}, P[] = {0, 12, 30, 55, 80, 100};
       if (v <= V[0]) return 0.0f;
