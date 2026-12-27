@@ -3,7 +3,7 @@ esphome:
   friendly_name: Lilush
   project:
     name: difrah1.lilush
-    version: "1.3.0"
+    version: "1.3.1"
   includes:
     - lilush.h
     - words.h
@@ -152,10 +152,20 @@ interval:
   - interval: 30ms
     then:
       - lambda: |-
-          if (!lilush::screen.ready()) return;
           const uint32_t now = millis();
           int m = id(mood);
-          if (m == lilush::IDLE && now - id(idle_since) > 120000) m = lilush::SLEEP;
+          // Half a minute without a talk: eyes shut and dim screen. A minute: screen off.
+          const uint32_t quiet = m == lilush::IDLE ? now - id(idle_since) : 0;
+          const int stage = quiet < 30000 ? 0 : quiet < 60000 ? 1 : 2;
+          static int shown = 0;
+          if (stage != shown) {
+            shown = stage;
+            float full = 0;
+            id(backlight).current_values_as_brightness(&full);
+            id(backlight_pin).set_level(stage == 0 ? full : stage == 1 ? full * 0.25f : 0.0f);
+          }
+          if (stage == 2 || !lilush::screen.ready()) return;
+          if (stage == 1) m = lilush::SLEEP;
           static uint32_t last = 0;
           if (now - last < (m == lilush::SLEEP ? 400u : m == lilush::IDLE ? 110u : 60u)) return;
           last = now;
@@ -348,6 +358,7 @@ binary_sensor:
       min_length: 30ms
       max_length: 700ms
       then:
+        - lambda: id(idle_since) = millis();
         - switch.toggle: flip
   - platform: tailscale
     connected:
