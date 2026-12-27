@@ -20,7 +20,14 @@ jobs:
           BIN=$(find .esphome -name firmware.factory.bin | head -1)
           test -n "$BIN"
           cp "$BIN" lilush.bin
-          ls -l lilush.bin
-      - run: gh release create "v${{ github.run_number }}" lilush.bin --title "Lilush ${{ github.run_number }}" --notes "lilush.bin" --target "$GITHUB_SHA"
+          OTA=$(find .esphome -name firmware.ota.bin | head -1)
+          test -n "$OTA"
+          cp "$OTA" lilush.ota.bin
+          VERSION=$(sed -n 's/^    version: "\(.*\)"/\1/p' lilush.yaml)
+          MD5=$(md5sum lilush.ota.bin | cut -d' ' -f1)
+          URL="https://github.com/${{ github.repository }}/releases/download/v${{ github.run_number }}/lilush.ota.bin"
+          printf '{"name":"Lilush","version":"%s","builds":[{"chipFamily":"ESP32-S3","ota":{"path":"%s","md5":"%s"}}]}' "$VERSION" "$URL" "$MD5" > manifest.json
+          cat manifest.json; ls -l lilush*.bin
+      - run: gh release create "v${{ github.run_number }}" lilush.bin lilush.ota.bin manifest.json --title "Lilush ${{ github.run_number }}" --notes "lilush.bin" --target "$GITHUB_SHA"
         env:
           GH_TOKEN: ${{ github.token }}
