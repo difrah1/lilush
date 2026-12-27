@@ -3,9 +3,10 @@ esphome:
   friendly_name: Lilush
   project:
     name: difrah1.lilush
-    version: "1.0.0"
+    version: "1.1.0"
   includes:
     - lilush.h
+    - screen.h
   on_boot:
     - priority: 950
       then:
@@ -23,7 +24,7 @@ esphome:
         - delay: 1s
         - lambda: |-
             id(codec).set_volume(id(volume).state / 100.0f);
-            id(lcd).set_rotation(id(flip).state ? display::DISPLAY_ROTATION_270_DEGREES : display::DISPLAY_ROTATION_90_DEGREES);
+            lilush::screen.setup();
 esp32:
   variant: esp32s3
   flash_size: 8MB
@@ -40,6 +41,21 @@ api:
   encryption:
 ota:
   - platform: esphome
+  - platform: http_request
+http_request:
+  timeout: 15s
+  buffer_size_rx: 4096
+  buffer_size_tx: 2048
+update:
+  - platform: http_request
+    name: "עדכון"
+    source: https://github.com/difrah1/lilush/releases/latest/download/manifest.json
+debug:
+  update_interval: 60s
+text_sensor:
+  - platform: debug
+    reset_reason:
+      name: "סיבת הפעלה אחרונה"
 wifi:
   power_save_mode: none
   ap:
@@ -87,19 +103,18 @@ display:
     reset_pin: GPIO21
     data_rate: 40MHz
     rotation: 90
-    update_interval: 100ms
-    lambda: |-
-      const uint32_t now = millis();
-      int m = id(mood);
-      if (m == lilush::IDLE && now - id(idle_since) > 120000) m = lilush::SLEEP;
-      it.fill(Color(24, 12, 34));
-      lilush::face.step(m, now);
-      lilush::face.draw([&](int x, int y, uint8_t r, uint8_t g, uint8_t b) { it.draw_pixel_at(x, y, Color(r, g, b)); }, m, now);
-      const float bat = id(battery).state;
-      if (!std::isnan(bat) && bat < 20) {
-        it.filled_rectangle(105, 128, 30, 3, Color(70, 40, 80));
-        it.filled_rectangle(105, 128, std::max(2, int(bat * 0.3f)), 3, Color(255, 96, 110));
-      }
+    auto_clear_enabled: false
+    update_interval: never
+interval:
+  - interval: 30ms
+    then:
+      - lambda: |-
+          if (!lilush::screen.ready()) return;
+          const uint32_t now = millis();
+          int m = id(mood);
+          if (m == lilush::IDLE && now - id(idle_since) > 120000) m = lilush::SLEEP;
+          lilush::screen.swap(id(lcd), m, now, id(battery).state, id(flip).state);
+          id(lcd).update();
 audio_dac:
   - platform: es8311
     id: codec
@@ -248,10 +263,6 @@ switch:
     optimistic: true
     restore_mode: RESTORE_DEFAULT_OFF
     entity_category: config
-    on_turn_on:
-      - lambda: id(lcd).set_rotation(display::DISPLAY_ROTATION_270_DEGREES);
-    on_turn_off:
-      - lambda: id(lcd).set_rotation(display::DISPLAY_ROTATION_90_DEGREES);
 number:
   - platform: template
     id: volume
